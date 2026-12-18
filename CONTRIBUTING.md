@@ -8,6 +8,7 @@ Contributions of all sizes are welcome — bug reports, bug fixes, new features,
 
 - [Getting Started](#getting-started)
 - [Development Workflow](#development-workflow)
+- [Pipeline architecture](#pipeline-architecture)
 - [Testing](#testing)
 - [Coding Standards](#coding-standards)
 - [Commit Style](#commit-style)
@@ -93,6 +94,25 @@ cd lumberjack_webui
 bun run lint    # eslint
 bun run build   # tsc -b type check + vite build
 ```
+
+## Pipeline architecture
+
+The Python API and framework adapters use `build_pipeline()` to assemble
+components once and reuse them sequentially. Each document runs through
+`Parser → DocTree → Splitter → ChunkFinalizer`. A custom parser's `extract()`
+hook runs before `parse()` in both modes. Only explicit tracing retains a
+`PipelineTrace`.
+
+The CLI and HTTP adapters translate their inputs into a `Document` and frozen
+`PipelineOptions` and call `execute_pipeline()` once. Keep transport concerns
+such as batch output, HTTP limits, and response envelopes in those adapters.
+The CLI reuses its tokenizer across a batch. Each HTTP worker gets a fresh
+text cache. Pipeline execution clears the tokenizer cache before each document.
+
+When adding a split option, define its default in `_internal/pipeline.py`,
+pass it to the applicable components in `build_pipeline()`, and wire each
+supported entry point. The framework adapters retain their 1024-token default.
+Use `tests/contracts/` to check defaults, trace output, and CLI/Web parity.
 
 ## Testing
 

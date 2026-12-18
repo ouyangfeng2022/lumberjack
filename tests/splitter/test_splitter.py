@@ -2758,17 +2758,19 @@ def test_sentence_fallback_reaches_cjk_and_reassembles_exactly() -> None:
 
 
 def test_unsplittable_oversized_blocks_are_marked_protected() -> None:
-    from lumberjack._internal.pipeline import split_source
+    from lumberjack import Document
+    from lumberjack._internal.pipeline import PipelineOptions, execute_pipeline
     from lumberjack.block import BlockConfig, BlockKind
 
     source = "# T\n\n```python\n" + "x = 1  # " + "v" * 400 + "\n" * 5 + "```\n"
     for splitter_name in ("section", "exact-section"):
-        result = split_source(
-            source,
-            format="markdown",
-            max_tokens=40,
-            splitter=splitter_name,
-            block_options=[BlockConfig(BlockKind.CODE_FENCE, split=False)],
+        result, _ = execute_pipeline(
+            Document(source, format="markdown"),
+            PipelineOptions(
+                max_tokens=40,
+                splitter=splitter_name,
+                block_options=(BlockConfig(BlockKind.CODE_FENCE, split=False),),
+            ),
         )
         oversized = [c for c in result.chunks if c.token_count > 40]
         assert oversized, splitter_name

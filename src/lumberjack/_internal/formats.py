@@ -121,6 +121,10 @@ def has_known_suffix(filename: str) -> bool:
     return format_from_suffix(filename) is not None
 
 
-def detect_format_from_filename(filename: str) -> DetectedFormat:
-    """CLI and Web file inputs fall back to Markdown for unfamiliar names."""
+def detect_format_from_filename(
+    filename: str, requested: InputFormat = "auto"
+) -> DetectedFormat:
+    """CLI and Web honor explicit overrides and otherwise fall back to Markdown."""
+    if requested != "auto":
+        return requested
     return format_from_suffix(filename) or "markdown"

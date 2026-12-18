@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient, Response
 
 import lumberjack.web.routes as web_routes
-from lumberjack.models import DocTree, SectionNode, SplitResult
+from lumberjack.models import DocTree, Document, SectionNode, SplitResult
 from lumberjack.tokenizer import ApproxByteTokenizer, TiktokenTokenizer
 from lumberjack.web import create_app
 
@@ -175,15 +175,15 @@ def test_split_with_file(client: ASGITestClient) -> None:
 def test_split_file_passes_pdf_bytes_to_the_pipeline(
     client: ASGITestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def split_pdf(source: str | bytes, **kwargs: object) -> SplitResult:
-        assert source == b"%PDF-1.7\n"
-        assert kwargs["format"] == "pdf"
+    def split_pdf(document: Document, **_kwargs: object) -> tuple[SplitResult, None]:
+        assert document.source == b"%PDF-1.7\n"
+        assert document.format == "pdf"
         return SplitResult(
             document=DocTree(title="report.pdf", source="", root=SectionNode(0, "")),
             chunks=[],
-        )
+        ), None
 
-    monkeypatch.setattr(web_routes, "split_source", split_pdf)
+    monkeypatch.setattr(web_routes, "execute_pipeline", split_pdf)
     response = client.post(
         "/lumber/api/split/file",
         files={"file": ("report.pdf", io.BytesIO(b"%PDF-1.7\n"), "application/pdf")},
@@ -199,17 +199,17 @@ def test_split_file_passes_pdf_bytes_to_the_pipeline(
 def test_split_file_passes_new_formats_as_bytes(
     client: ASGITestClient, monkeypatch: pytest.MonkeyPatch, format: str
 ) -> None:
-    def split_format(source: str | bytes, **kwargs: object) -> SplitResult:
-        assert source == b"example"
-        assert kwargs["format"] == format
+    def split_format(document: Document, **_kwargs: object) -> tuple[SplitResult, None]:
+        assert document.source == b"example"
+        assert document.format == format
         return SplitResult(
             document=DocTree(
                 title=f"example.{format}", source="", root=SectionNode(0, "")
             ),
             chunks=[],
-        )
+        ), None
 
-    monkeypatch.setattr(web_routes, "split_source", split_format)
+    monkeypatch.setattr(web_routes, "execute_pipeline", split_format)
     response = client.post(
         "/lumber/api/split/file",
         files={"file": (f"example.{format}", io.BytesIO(b"example"))},
@@ -370,7 +370,7 @@ def test_split_hides_unexpected_internal_error_details(
         del args, kwargs
         raise RuntimeError("private implementation detail")
 
-    monkeypatch.setattr(web_routes, "split_source", fail)
+    monkeypatch.setattr(web_routes, "execute_pipeline", fail)
     response = client.post(
         "/lumber/api/split/text",
         json={"text": "Body"},

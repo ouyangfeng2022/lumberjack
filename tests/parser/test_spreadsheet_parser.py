@@ -4,7 +4,8 @@ from io import BytesIO
 
 import pytest
 
-from lumberjack._internal.pipeline import split_source
+from lumberjack import Document
+from lumberjack._internal.pipeline import PipelineOptions, execute_pipeline
 from lumberjack.parser import AutoParser, XlsxParser
 
 openpyxl = pytest.importorskip("openpyxl")
@@ -41,12 +42,9 @@ def test_xlsx_parser_preserves_sheet_row_and_column_provenance() -> None:
 
 
 def test_xlsx_auto_detection_uses_record_splitter() -> None:
-    result = split_source(
-        _workbook_bytes(),
-        format="xlsx",
-        source_path="report.xlsx",
-        splitter="record",
-        max_tokens=100,
+    result, _ = execute_pipeline(
+        Document(_workbook_bytes(), format="xlsx", source_path="report.xlsx"),
+        PipelineOptions(splitter="record", max_tokens=100),
     )
 
     assert result.chunks[0].chunk_type == "record"

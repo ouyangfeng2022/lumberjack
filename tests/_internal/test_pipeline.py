@@ -1,3 +1,4 @@
+from dataclasses import replace
 from unittest.mock import patch
 
 import pytest
@@ -8,7 +9,6 @@ from lumberjack._internal.pipeline import (
     PipelineOptions,
     TokenizerRegistry,
     execute_pipeline,
-    split_source,
 )
 from lumberjack.tokenizer import TiktokenTokenizer
 from tests.helpers import CharacterTokenizer
@@ -16,21 +16,15 @@ from tests.helpers import CharacterTokenizer
 
 def test_pipeline_applies_merge_below_ratio_to_section_splitter() -> None:
     source = "# A\n\n" + "x " * 200
-    unmerged = split_source(
-        source,
+    options = PipelineOptions(
         splitter="exact-section",
-        tokenizer="approx",
         max_tokens=40,
         ideal_max_tokens_ratio=0.5,
         merge_below_ratio=0.0,
     )
-    merged = split_source(
-        source,
-        splitter="exact-section",
-        tokenizer="approx",
-        max_tokens=40,
-        ideal_max_tokens_ratio=0.5,
-        merge_below_ratio=0.5,
+    unmerged, _ = execute_pipeline(Document(source), options)
+    merged, _ = execute_pipeline(
+        Document(source), replace(options, merge_below_ratio=0.5)
     )
 
     assert len(unmerged.chunks) == 7
@@ -40,12 +34,13 @@ def test_pipeline_applies_merge_below_ratio_to_section_splitter() -> None:
     )
 
 
-def test_split_source_preserves_document_level_data() -> None:
-    result = split_source(
+def test_execution_preserves_document_level_data() -> None:
+    document = Document(
         "---\nauthor: Ada\n---\n\n# Guide\n\nBody\n\n[ref]: /target",
         metadata_overrides={"team": "search"},
     )
 
+    result, _ = execute_pipeline(document, PipelineOptions())
     assert result.document.title == "Guide"
     assert result.document.metadata["author"] == "Ada"
     assert result.document.metadata["team"] == "search"

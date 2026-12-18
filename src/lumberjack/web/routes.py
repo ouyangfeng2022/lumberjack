@@ -12,6 +12,8 @@ from pydantic import Field as PydanticField
 
 from lumberjack._internal.formats import (
     BINARY_FORMATS,
+    DetectedFormat,
+    InputFormat,
     TextFormat,
     detect_format_from_filename,
 )
@@ -19,11 +21,18 @@ from lumberjack._internal.options import (
     parse_block_config_json,
     parse_block_config_mapping,
 )
-from lumberjack._internal.pipeline import TokenizerRegistry, split_source, trace_source
-from lumberjack._internal.trace import TraceStage, select_trace_stages
+from lumberjack._internal.pipeline import (
+    DEFAULT_OPTIONS,
+    DEFAULT_SPLITTER,
+    DEFAULT_TOKENIZER,
+    DEFAULT_TRACE_MAX_BYTES,
+    PipelineOptions,
+    TokenizerRegistry,
+    execute_pipeline,
+)
+from lumberjack._internal.trace import TraceStage
 from lumberjack.block import BlockOption
-from lumberjack.models import Chunk, DocTree, SourceLocation
-from lumberjack.parser import InputFormat
+from lumberjack.models import Document, SourceLocation, SplitResult
 from lumberjack.serialization import CHUNK_SCHEMA_VERSION, chunk_to_dict
 
 from .gate import SplitExecutionGate
@@ -54,26 +63,32 @@ _PATH_LIKE = re.compile(r"(?:/[A-Za-z0-9_.\-]+){2,}|[A-Za-z]:\\[^\s\"']+")
 class TextSplitRequest(BaseModel):
     text: str
     input_format: TextFormat = "markdown"
-    max_tokens: int = PydanticField(1200, gt=0)
-    ideal_max_tokens_ratio: float = PydanticField(0.8, gt=0, le=1)
-    merge_below_ratio: float = PydanticField(0.125, ge=0, lt=1)
-    skip_empty_sections: bool = True
-    heading_sensitive: bool = True
+    max_tokens: int = PydanticField(DEFAULT_OPTIONS.max_tokens, gt=0)
+    ideal_max_tokens_ratio: float = PydanticField(
+        DEFAULT_OPTIONS.ideal_max_tokens_ratio, gt=0, le=1
+    )
+    merge_below_ratio: float = PydanticField(
+        DEFAULT_OPTIONS.merge_below_ratio, ge=0, lt=1
+    )
+    skip_empty_sections: bool = DEFAULT_OPTIONS.skip_empty_sections
+    heading_sensitive: bool = DEFAULT_OPTIONS.heading_sensitive
     block_configs: dict[str, Any] | None = None
     tokenizer: TokenizerName = PydanticField(
-        "approx",
+        DEFAULT_TOKENIZER,
         description="Tokenizer engine used only to encode and count text.",
     )
     splitter: SplitterName = PydanticField(
-        "section",
+        DEFAULT_SPLITTER,
         description=(
             "Splitter topology and counting mode. Unprefixed names use "
             "incremental measurement; exact-* names fully recount candidates."
         ),
     )
-    max_heading_level: int | None = PydanticField(None, ge=0)
+    max_heading_level: int | None = PydanticField(
+        DEFAULT_OPTIONS.max_heading_level, ge=0
+    )
     trace_stages: list[TraceStage] = PydanticField(default_factory=list)
-    trace_max_bytes: int = PydanticField(1_048_576, gt=0, le=10_485_760)
+    trace_max_bytes: int = PydanticField(DEFAULT_TRACE_MAX_BYTES, gt=0, le=10_485_760)
 
 
 class ChunkResponse(BaseModel):
@@ -105,7 +120,6 @@ class SplitResponse(BaseModel):
     trace: dict[str, Any] | None = None
 
 
-SplitOutcome = tuple[DocTree, list[Chunk], dict[str, object] | None]
 _T = TypeVar("_T")
 
 
@@ -176,21 +190,67 @@ def _reject_oversized(request: Request, size_bytes: int) -> None:
 
 
 def _parse_block_configs(
-    raw: dict[str, Any] | None,
-) -> list[BlockOption] | None:
+    raw: dict[str, Any] | str | None,
+) -> tuple[BlockOption, ...] | None:
     try:
-        return parse_block_config_mapping(raw)
-    except (TypeError, ValueError) as e:
-        raise HTTPException(status_code=400, detail=_sanitize_detail(str(e))) from e
+        options = (
+            parse_block_config_json(raw)
+            if isinstance(raw, str)
+            else parse_block_config_mapping(raw)
+        )
+        return tuple(options) if options is not None else None
+    except (TypeError, ValueError) as error:
+        raise HTTPException(
+            status_code=400, detail=_sanitize_detail(str(error))
+        ) from error
 
 
-def _parse_form_block_configs(raw: str) -> list[BlockOption] | None:
-    if not raw or not raw.strip():
-        return None
-    try:
-        return parse_block_config_json(raw)
-    except (TypeError, ValueError) as e:
-        raise HTTPException(status_code=400, detail=_sanitize_detail(str(e))) from e
+async def _split_response(
+    request: Request,
+    source: str | bytes,
+    input_format: DetectedFormat,
+    options: PipelineOptions,
+    *,
+    filename: str | None = None,
+    trace_stages: list[TraceStage],
+    trace_max_bytes: int,
+) -> SplitResponse:
+    """Keep decoding and tokenization inside the worker for both HTTP inputs."""
+
+    def work() -> tuple[SplitResult, dict[str, object] | None]:
+        try:
+            # Traces expose decoded text for uploads, but retain binary input as bytes.
+            content = (
+                source.decode("utf-8-sig")
+                if isinstance(source, bytes) and input_format not in BINARY_FORMATS
+                else source
+            )
+            return execute_pipeline(
+                Document(
+                    content,
+                    format=input_format,
+                    document_title=filename,
+                    source_path=filename,
+                ),
+                options=options,
+                tokenizer=_TOKENIZERS.create(options.tokenizer),
+                trace_stages=trace_stages,
+                trace_max_bytes=trace_max_bytes,
+            )
+        except Exception as error:
+            raise _pipeline_http_error(error) from error
+
+    result, trace = await _run_split(request, work)
+    # Preserve FastAPI's metadata encoding, including YAML binary values.
+    return SplitResponse(
+        schema_version=CHUNK_SCHEMA_VERSION,
+        document=result.document.title,
+        metadata=result.document.metadata,
+        reference_definitions=result.document.reference_definitions,
+        chunk_count=len(result.chunks),
+        chunks=[ChunkResponse(**chunk_to_dict(chunk)) for chunk in result.chunks],
+        trace=trace,
+    )
 
 
 @router.get("/health")
@@ -209,63 +269,23 @@ def version() -> dict[str, str | None]:
 async def split_text(payload: TextSplitRequest, request: Request) -> SplitResponse:
     """Split Markdown or HTML text from a JSON request body into chunks."""
     _reject_oversized(request, len(payload.text.encode("utf-8")))
-    block_options = _parse_block_configs(payload.block_configs)
-
-    def work() -> SplitOutcome:
-        try:
-            tokenizer = _TOKENIZERS.create(payload.tokenizer)
-            trace_payload: dict[str, object] | None = None
-            if payload.trace_stages:
-                trace = trace_source(
-                    payload.text,
-                    format=payload.input_format,
-                    max_tokens=payload.max_tokens,
-                    ideal_max_tokens_ratio=payload.ideal_max_tokens_ratio,
-                    merge_below_ratio=payload.merge_below_ratio,
-                    skip_empty_sections=payload.skip_empty_sections,
-                    heading_sensitive=payload.heading_sensitive,
-                    block_options=block_options,
-                    tokenizer=tokenizer,
-                    splitter=payload.splitter,
-                    max_heading_level=payload.max_heading_level,
-                )
-                result_document = trace.document
-                result_chunks = list(trace.chunks)
-                trace_payload = select_trace_stages(
-                    trace,
-                    payload.trace_stages,
-                    max_bytes=payload.trace_max_bytes,
-                )
-            else:
-                result = split_source(
-                    payload.text,
-                    format=payload.input_format,
-                    max_tokens=payload.max_tokens,
-                    ideal_max_tokens_ratio=payload.ideal_max_tokens_ratio,
-                    merge_below_ratio=payload.merge_below_ratio,
-                    skip_empty_sections=payload.skip_empty_sections,
-                    heading_sensitive=payload.heading_sensitive,
-                    block_options=block_options,
-                    tokenizer=tokenizer,
-                    splitter=payload.splitter,
-                    max_heading_level=payload.max_heading_level,
-                )
-                result_document = result.document
-                result_chunks = result.chunks
-        except Exception as e:
-            raise _pipeline_http_error(e) from e
-        return result_document, result_chunks, trace_payload
-
-    result_document, result_chunks, trace_payload = await _run_split(request, work)
-
-    return SplitResponse(
-        schema_version=CHUNK_SCHEMA_VERSION,
-        document=result_document.title,
-        metadata=result_document.metadata,
-        reference_definitions=result_document.reference_definitions,
-        chunk_count=len(result_chunks),
-        chunks=[ChunkResponse(**chunk_to_dict(c)) for c in result_chunks],
-        trace=trace_payload,
+    return await _split_response(
+        request,
+        payload.text,
+        payload.input_format,
+        PipelineOptions(
+            tokenizer=payload.tokenizer,
+            splitter=payload.splitter,
+            max_tokens=payload.max_tokens,
+            ideal_max_tokens_ratio=payload.ideal_max_tokens_ratio,
+            merge_below_ratio=payload.merge_below_ratio,
+            skip_empty_sections=payload.skip_empty_sections,
+            heading_sensitive=payload.heading_sensitive,
+            max_heading_level=payload.max_heading_level,
+            block_options=_parse_block_configs(payload.block_configs),
+        ),
+        trace_stages=payload.trace_stages,
+        trace_max_bytes=payload.trace_max_bytes,
     )
 
 
@@ -274,25 +294,28 @@ async def split_file(
     request: Request,
     file: UploadFile = File(...),  # noqa: B008
     input_format: InputFormat = Form("auto"),  # noqa: B008
-    max_tokens: int = Form(1200, gt=0),
-    ideal_max_tokens_ratio: float = Form(0.8, gt=0, le=1),
-    merge_below_ratio: float = Form(0.125, ge=0, lt=1),
-    skip_empty_sections: bool = Form(True),
-    heading_sensitive: bool = Form(True),
+    max_tokens: int = Form(DEFAULT_OPTIONS.max_tokens, gt=0),
+    ideal_max_tokens_ratio: float = Form(
+        DEFAULT_OPTIONS.ideal_max_tokens_ratio, gt=0, le=1
+    ),
+    merge_below_ratio: float = Form(DEFAULT_OPTIONS.merge_below_ratio, ge=0, lt=1),
+    skip_empty_sections: bool = Form(DEFAULT_OPTIONS.skip_empty_sections),
+    heading_sensitive: bool = Form(DEFAULT_OPTIONS.heading_sensitive),
     block_configs: str = Form(""),
     tokenizer: TokenizerName = Form(  # noqa: B008
-        "approx", description="Tokenizer engine used only to encode and count text."
+        DEFAULT_TOKENIZER,
+        description="Tokenizer engine used only to encode and count text.",
     ),
     splitter: SplitterName = Form(  # noqa: B008
-        "section",
+        DEFAULT_SPLITTER,
         description=(
             "Splitter topology and counting mode. Unprefixed names use "
             "incremental measurement; exact-* names fully recount candidates."
         ),
     ),
-    max_heading_level: int | None = Form(None, ge=0),
+    max_heading_level: int | None = Form(DEFAULT_OPTIONS.max_heading_level, ge=0),
     trace_stages: list[TraceStage] = Form([]),  # noqa: B008
-    trace_max_bytes: int = Form(1_048_576, gt=0, le=10_485_760),
+    trace_max_bytes: int = Form(DEFAULT_TRACE_MAX_BYTES, gt=0, le=10_485_760),
 ) -> SplitResponse:
     """Split an uploaded supported document file into chunks.
 
@@ -300,76 +323,23 @@ async def split_file(
     ``input_format`` is ``"auto"``. Set an explicit format to override.
     """
     raw = await file.read()
-    fmt = (
-        input_format
-        if input_format != "auto"
-        else detect_format_from_filename(file.filename or "")
-    )
-
     _reject_oversized(request, len(raw))
-    block_options = _parse_form_block_configs(block_configs)
-
-    def work() -> SplitOutcome:
-        try:
-            if fmt in BINARY_FORMATS:
-                content = raw
-            else:
-                content = raw.decode("utf-8-sig")
-            tokenizer_instance = _TOKENIZERS.create(tokenizer)
-            trace_payload: dict[str, object] | None = None
-            if trace_stages:
-                trace = trace_source(
-                    content,
-                    format=fmt,
-                    document_title=file.filename,
-                    source_path=file.filename,
-                    max_tokens=max_tokens,
-                    ideal_max_tokens_ratio=ideal_max_tokens_ratio,
-                    merge_below_ratio=merge_below_ratio,
-                    skip_empty_sections=skip_empty_sections,
-                    heading_sensitive=heading_sensitive,
-                    block_options=block_options,
-                    tokenizer=tokenizer_instance,
-                    splitter=splitter,
-                    max_heading_level=max_heading_level,
-                )
-                result_document = trace.document
-                result_chunks = list(trace.chunks)
-                trace_payload = select_trace_stages(
-                    trace,
-                    trace_stages,
-                    max_bytes=trace_max_bytes,
-                )
-            else:
-                result = split_source(
-                    content,
-                    format=fmt,
-                    document_title=file.filename,
-                    source_path=file.filename,
-                    max_tokens=max_tokens,
-                    ideal_max_tokens_ratio=ideal_max_tokens_ratio,
-                    merge_below_ratio=merge_below_ratio,
-                    skip_empty_sections=skip_empty_sections,
-                    heading_sensitive=heading_sensitive,
-                    block_options=block_options,
-                    tokenizer=tokenizer_instance,
-                    splitter=splitter,
-                    max_heading_level=max_heading_level,
-                )
-                result_document = result.document
-                result_chunks = result.chunks
-        except Exception as e:
-            raise _pipeline_http_error(e) from e
-        return result_document, result_chunks, trace_payload
-
-    result_document, result_chunks, trace_payload = await _run_split(request, work)
-
-    return SplitResponse(
-        schema_version=CHUNK_SCHEMA_VERSION,
-        document=result_document.title,
-        metadata=result_document.metadata,
-        reference_definitions=result_document.reference_definitions,
-        chunk_count=len(result_chunks),
-        chunks=[ChunkResponse(**chunk_to_dict(c)) for c in result_chunks],
-        trace=trace_payload,
+    return await _split_response(
+        request,
+        raw,
+        detect_format_from_filename(file.filename or "", input_format),
+        PipelineOptions(
+            tokenizer=tokenizer,
+            splitter=splitter,
+            max_tokens=max_tokens,
+            ideal_max_tokens_ratio=ideal_max_tokens_ratio,
+            merge_below_ratio=merge_below_ratio,
+            skip_empty_sections=skip_empty_sections,
+            heading_sensitive=heading_sensitive,
+            max_heading_level=max_heading_level,
+            block_options=_parse_block_configs(block_configs),
+        ),
+        filename=file.filename,
+        trace_stages=trace_stages,
+        trace_max_bytes=trace_max_bytes,
     )

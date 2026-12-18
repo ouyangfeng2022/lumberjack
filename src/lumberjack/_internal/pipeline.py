@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
-from pathlib import Path
 from threading import Lock
+from typing import Final
 
 from ..block import BlockOption
 from ..finalizer import ChunkFinalizer
@@ -13,7 +13,6 @@ from ..models import (
     ChunkDraft,
     Document,
     ExtractionResult,
-    InputFormat,
     PipelineTrace,
     SplitResult,
 )
@@ -64,6 +63,8 @@ _TOKENIZERS = {
 }
 BUILTIN_SPLITTER_NAMES = tuple(_SPLITTERS)
 BUILTIN_TOKENIZER_NAMES = tuple(_TOKENIZERS)
+DEFAULT_TOKENIZER: Final = "approx"
+DEFAULT_SPLITTER: Final = "section"
 DEFAULT_TRACE_MAX_BYTES = 1_048_576
 
 
@@ -72,8 +73,8 @@ class PipelineOptions:
     """Built-in selections and tuning shared by all entry points."""
 
     max_tokens: int = 1200
-    splitter: str = "section"
-    tokenizer: str = "approx"
+    splitter: str = DEFAULT_SPLITTER
+    tokenizer: str = DEFAULT_TOKENIZER
     ideal_max_tokens_ratio: float = 0.8
     merge_below_ratio: float = 0.125
     skip_empty_sections: bool = True
@@ -234,101 +235,16 @@ def execute_pipeline(
     return result, select_trace_stages(trace, trace_stages, max_bytes=trace_max_bytes)
 
 
-def split_source(
-    source: str | bytes | Path,
-    *,
-    format: InputFormat = "auto",
-    document_title: str | None = None,
-    metadata_overrides: Mapping[str, object] | None = None,
-    source_path: str | Path | None = None,
-    tokenizer: TokenizerProtocol | str = "approx",
-    splitter: SplitterProtocol | str = "section",
-    max_tokens: int = 1200,
-    ideal_max_tokens_ratio: float = 0.8,
-    merge_below_ratio: float = 0.125,
-    skip_empty_sections: bool = True,
-    heading_sensitive: bool = True,
-    max_heading_level: int | None = None,
-    block_options: Iterable[BlockOption] | None = None,
-) -> SplitResult:
-    """Run the configurable built-in pipeline for non-Python interfaces."""
-    pipeline = build_pipeline(
-        PipelineOptions(
-            max_tokens=max_tokens,
-            ideal_max_tokens_ratio=ideal_max_tokens_ratio,
-            merge_below_ratio=merge_below_ratio,
-            skip_empty_sections=skip_empty_sections,
-            heading_sensitive=heading_sensitive,
-            max_heading_level=max_heading_level,
-            block_options=tuple(block_options) if block_options is not None else None,
-        ),
-        tokenizer=tokenizer,
-        splitter=splitter,
-    )
-    return pipeline.run(
-        Document(
-            source=source,
-            format=format,
-            document_title=document_title,
-            metadata_overrides=dict(metadata_overrides or {}),
-            source_path=source_path,
-        )
-    )
-
-
-def trace_source(
-    source: str | bytes | Path,
-    *,
-    format: InputFormat = "auto",
-    document_title: str | None = None,
-    metadata_overrides: Mapping[str, object] | None = None,
-    source_path: str | Path | None = None,
-    tokenizer: TokenizerProtocol | str = "approx",
-    splitter: SplitterProtocol | str = "section",
-    max_tokens: int = 1200,
-    ideal_max_tokens_ratio: float = 0.8,
-    merge_below_ratio: float = 0.125,
-    skip_empty_sections: bool = True,
-    heading_sensitive: bool = True,
-    max_heading_level: int | None = None,
-    block_options: Iterable[BlockOption] | None = None,
-) -> PipelineTrace:
-    """Run the configurable pipeline and retain public intermediate stages."""
-    pipeline = build_pipeline(
-        PipelineOptions(
-            max_tokens=max_tokens,
-            ideal_max_tokens_ratio=ideal_max_tokens_ratio,
-            merge_below_ratio=merge_below_ratio,
-            skip_empty_sections=skip_empty_sections,
-            heading_sensitive=heading_sensitive,
-            max_heading_level=max_heading_level,
-            block_options=tuple(block_options) if block_options is not None else None,
-        ),
-        tokenizer=tokenizer,
-        splitter=splitter,
-    )
-    _, trace = pipeline.run_with_trace(
-        Document(
-            source=source,
-            format=format,
-            document_title=document_title,
-            metadata_overrides=dict(metadata_overrides or {}),
-            source_path=source_path,
-        )
-    )
-    return trace
-
-
 __all__ = [
     "BUILTIN_SPLITTER_NAMES",
     "BUILTIN_TOKENIZER_NAMES",
     "DEFAULT_OPTIONS",
+    "DEFAULT_SPLITTER",
+    "DEFAULT_TOKENIZER",
     "DEFAULT_TRACE_MAX_BYTES",
     "Pipeline",
     "PipelineOptions",
     "TokenizerRegistry",
     "build_pipeline",
     "execute_pipeline",
-    "split_source",
-    "trace_source",
 ]

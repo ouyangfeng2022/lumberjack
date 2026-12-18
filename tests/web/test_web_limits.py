@@ -105,13 +105,13 @@ def test_rate_limit_returns_429_but_health_stays_available() -> None:
 def test_split_timeout_returns_503(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    real_split = web_routes.split_source
+    real_split = web_routes.execute_pipeline
 
-    def slow_split(source: Any, **kwargs: Any) -> Any:
+    def slow_split(document: Any, **kwargs: Any) -> Any:
         time.sleep(0.5)
-        return real_split(source, **kwargs)
+        return real_split(document, **kwargs)
 
-    monkeypatch.setattr(web_routes, "split_source", slow_split)
+    monkeypatch.setattr(web_routes, "execute_pipeline", slow_split)
     app = _app(split_timeout_seconds=0.05)
     response = _post(app, "/lumber/api/split/text", json={"text": SIMPLE_MD})
     assert response.status_code == 503
@@ -121,13 +121,13 @@ def test_split_timeout_returns_503(
 def test_concurrent_splits_are_serialized_by_the_concurrency_limit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    real_split = web_routes.split_source
+    real_split = web_routes.execute_pipeline
 
-    def slow_split(source: Any, **kwargs: Any) -> Any:
+    def slow_split(document: Any, **kwargs: Any) -> Any:
         time.sleep(0.25)
-        return real_split(source, **kwargs)
+        return real_split(document, **kwargs)
 
-    monkeypatch.setattr(web_routes, "split_source", slow_split)
+    monkeypatch.setattr(web_routes, "execute_pipeline", slow_split)
     app = _app(max_concurrent_splits=1, rate_limit_requests=100)
 
     async def run_two() -> list[Response]:
@@ -160,10 +160,10 @@ def test_concurrent_splits_are_serialized_by_the_concurrency_limit(
 def test_error_details_do_not_leak_local_paths(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def failing_split(source: Any, **_kwargs: Any) -> Any:
-        raise ValueError(f"cannot open /home/elery/secret/{source[:6]}.md")
+    def failing_split(document: Any, **_kwargs: Any) -> Any:
+        raise ValueError(f"cannot open /home/elery/secret/{document.source[:6]}.md")
 
-    monkeypatch.setattr(web_routes, "split_source", failing_split)
+    monkeypatch.setattr(web_routes, "execute_pipeline", failing_split)
     app = _app()
     response = _post(app, "/lumber/api/split/text", json={"text": SIMPLE_MD})
     assert response.status_code == 400
@@ -315,13 +315,13 @@ def test_unhandled_exception_responses_still_carry_security_headers(
 def test_timed_out_worker_keeps_its_concurrency_slot_until_it_finishes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    real_split = web_routes.split_source
+    real_split = web_routes.execute_pipeline
 
-    def slow_split(source: Any, **kwargs: Any) -> Any:
+    def slow_split(document: Any, **kwargs: Any) -> Any:
         time.sleep(0.3)
-        return real_split(source, **kwargs)
+        return real_split(document, **kwargs)
 
-    monkeypatch.setattr(web_routes, "split_source", slow_split)
+    monkeypatch.setattr(web_routes, "execute_pipeline", slow_split)
     app = _app(
         split_timeout_seconds=0.05,
         max_concurrent_splits=1,

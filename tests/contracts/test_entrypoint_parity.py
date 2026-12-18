@@ -11,11 +11,20 @@ import pytest
 from fastapi import FastAPI
 
 from lumberjack._internal.formats import TEXT_FORMATS
+from lumberjack._internal.pipeline import (
+    BUILTIN_SPLITTER_NAMES,
+    BUILTIN_TOKENIZER_NAMES,
+)
 from lumberjack.cli import main
 from lumberjack.models import InputFormat
 from lumberjack.web import create_app
-from lumberjack.web.routes import router
+from lumberjack.web.routes import SplitterName, TokenizerName, router
 from tests.web.test_web import ASGITestClient
+
+
+def test_web_component_choices_match_registered_factories() -> None:
+    assert set(get_args(SplitterName)) == set(BUILTIN_SPLITTER_NAMES)
+    assert get_args(TokenizerName) == BUILTIN_TOKENIZER_NAMES
 
 
 def test_openapi_input_formats_follow_the_public_format_order() -> None:
@@ -85,3 +94,58 @@ def test_file_dispatch_and_trace_input(
         "metadata_overrides": {},
         "source_path": filename,
     }
+
+
+def test_cli_and_upload_apply_the_same_tuning_and_block_options(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    path = Path("guide.md")
+    path.write_text(
+        "# guide.md\n\n## API\n\n"
+        + "Hello world. " * 24
+        + "\n\n```py\nanswer = 42\n```",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "lumber",
+            path.name,
+            "--splitter",
+            "exact-section",
+            "--max-tokens",
+            "40",
+            "--ideal-max-tokens-ratio",
+            "0.6",
+            "--merge-below-ratio",
+            "0",
+            "--no-heading-sensitive",
+            "--max-heading-level",
+            "1",
+            "--block",
+            "code_fence:isolated=true",
+            "--trace-stage",
+            "drafts",
+        ],
+    )
+    main()
+    cli = json.loads(capsys.readouterr().out)
+    response = ASGITestClient(cast(Any, create_app(serve_static=False))).post(
+        "/lumber/api/split/file",
+        files={"file": (path.name, path.read_bytes())},
+        data={
+            "splitter": "exact-section",
+            "max_tokens": "40",
+            "ideal_max_tokens_ratio": "0.6",
+            "merge_below_ratio": "0",
+            "heading_sensitive": "false",
+            "max_heading_level": "1",
+            "block_configs": '{"code_fence":{"isolated":true}}',
+            "trace_stages": "drafts",
+        },
+    )
+    assert response.status_code == 200
+    assert cli["result"]["chunk_count"] > 1
+    assert response.json() == {**cli["result"], "trace": cli["trace"]}

@@ -5,28 +5,28 @@ import glob
 import json
 import sys
 from pathlib import Path
-from typing import cast
 
+from ._internal.cli import add_budget_arguments, options_from_args
 from ._internal.formats import (
     SUPPORTED_FORMATS,
     detect_format_from_filename,
     has_known_suffix,
 )
-from ._internal.options import parse_block_config_mapping
+from ._internal.options import BASE_FIELDS, TABLE_FIELDS, parse_block_config_mapping
 from ._internal.pipeline import (
     BUILTIN_SPLITTER_NAMES,
+    BUILTIN_TOKENIZER_NAMES,
+    DEFAULT_OPTIONS,
+    DEFAULT_TRACE_MAX_BYTES,
     TokenizerRegistry,
-    split_source,
-    trace_source,
+    execute_pipeline,
 )
-from ._internal.trace import TRACE_STAGES, TraceStage, select_trace_stages
+from ._internal.trace import TRACE_STAGES
 from .block import BlockOption
-from .models import SplitResult
-from .parser import InputFormat
-from .protocols import TokenizerProtocol
+from .models import Document
 from .serialization import split_result_to_dict
 
-_BLOCK_FIELDS = frozenset({"isolated", "split", "max_tokens", "repeat_header"})
+_BLOCK_FIELDS = BASE_FIELDS | TABLE_FIELDS
 
 # Tokenizers are loaded once per process so batch runs do not re-instantiate
 # (and for transformers, re-download) a tokenizer per input file.
@@ -124,8 +124,8 @@ def build_parser() -> argparse.ArgumentParser:
     split_options = parser.add_argument_group("splitting")
     split_options.add_argument(
         "--tokenizer",
-        choices=("approx", "tiktoken", "transformers"),
-        default="approx",
+        choices=BUILTIN_TOKENIZER_NAMES,
+        default=DEFAULT_OPTIONS.tokenizer,
         metavar="ENGINE",
         help="Tokenizer engine used to encode and count text. Counting mode is "
         "selected by --splitter; unprefixed names use incremental counting and "
@@ -134,7 +134,7 @@ def build_parser() -> argparse.ArgumentParser:
     split_options.add_argument(
         "--splitter",
         choices=BUILTIN_SPLITTER_NAMES,
-        default="section",
+        default=DEFAULT_OPTIONS.splitter,
         metavar="NAME",
         help=(
             "Splitter implementation. 'sibling'/'subtree'/'section' default "
@@ -142,37 +142,8 @@ def build_parser() -> argparse.ArgumentParser:
             "Use 'record' for CSV/TSV, JSONL, and log files."
         ),
     )
-    split_options.add_argument(
-        "--max-tokens", type=int, default=1200, help="Maximum tokens per chunk"
-    )
-
-    tuning_options = parser.add_argument_group("advanced splitting")
-    tuning_options.add_argument(
-        "--ideal-max-tokens-ratio",
-        type=float,
-        default=0.8,
-        help="Preferred split budget as a ratio of --max-tokens",
-    )
-    tuning_options.add_argument(
-        "--merge-below-ratio",
-        type=float,
-        default=0.125,
-        help="Tail-fragment merge threshold as a fraction of --max-tokens "
-        "in [0.0, 1.0); 0 disables merging (default: 0.125)",
-    )
-    tuning_options.add_argument(
-        "--heading-sensitive",
-        action=argparse.BooleanOptionalAction,
-        default=True,
-        help="Include the chunk's external heading-path tokens in split budgets "
-        "(default: enabled). Headings are always returned as metadata.",
-    )
-    tuning_options.add_argument(
-        "--max-heading-level",
-        type=int,
-        default=None,
-        help="Maximum heading level to keep as chunk section context. "
-        "Deeper headings are rendered as body text.",
+    add_budget_arguments(
+        split_options, tuning_options=parser.add_argument_group("advanced splitting")
     )
     block_options = parser.add_argument_group("block handling")
     block_options.add_argument(
@@ -199,7 +170,7 @@ def build_parser() -> argparse.ArgumentParser:
     trace_options.add_argument(
         "--trace-max-bytes",
         type=int,
-        default=1_048_576,
+        default=DEFAULT_TRACE_MAX_BYTES,
         help="Maximum serialized trace payload size (default: 1048576)",
     )
     return parser
@@ -223,12 +194,14 @@ def main() -> None:
         )
 
     try:
-        block_options = _parse_cli_block_options(args)
+        options = options_from_args(
+            args, block_options=tuple(_parse_cli_block_options(args))
+        )
     except (TypeError, ValueError) as error:
         parser.error(str(error))
 
     try:
-        tokenizer = _TOKENIZERS.create(args.tokenizer)
+        tokenizer = _TOKENIZERS.create(options.tokenizer)
     except ValueError as error:
         parser.error(str(error))
 
@@ -237,8 +210,17 @@ def main() -> None:
     single_trace: dict[str, object] | None = None
     for input_path in input_paths:
         try:
-            result, trace_payload = _split_one(
-                input_path, args, block_options, tokenizer
+            result, trace_payload = execute_pipeline(
+                Document(
+                    input_path,
+                    format=detect_format_from_filename(
+                        input_path.name, args.input_format
+                    ),
+                ),
+                options,
+                tokenizer=tokenizer,
+                trace_stages=args.trace_stage,
+                trace_max_bytes=args.trace_max_bytes,
             )
             payload = split_result_to_dict(result)
             record: dict[str, object] = {
@@ -333,51 +315,6 @@ def _expand_inputs(value: str, *, recursive: bool) -> tuple[list[Path], Path | N
             root,
         )
     return [path], None
-
-
-def _split_one(
-    input_path: Path,
-    args: argparse.Namespace,
-    block_options: list[BlockOption],
-    tokenizer: TokenizerProtocol,
-) -> tuple[SplitResult, dict[str, object] | None]:
-    input_format: InputFormat = (
-        detect_format_from_filename(input_path.name)
-        if args.input_format == "auto"
-        else args.input_format
-    )
-    if args.trace_stage:
-        trace = trace_source(
-            input_path,
-            format=input_format,
-            max_tokens=args.max_tokens,
-            ideal_max_tokens_ratio=args.ideal_max_tokens_ratio,
-            merge_below_ratio=args.merge_below_ratio,
-            block_options=block_options,
-            tokenizer=tokenizer,
-            splitter=args.splitter,
-            heading_sensitive=args.heading_sensitive,
-            max_heading_level=args.max_heading_level,
-        )
-        return SplitResult(
-            document=trace.document, chunks=list(trace.chunks)
-        ), select_trace_stages(
-            trace,
-            cast(list[TraceStage], args.trace_stage),
-            max_bytes=args.trace_max_bytes,
-        )
-    return split_source(
-        input_path,
-        format=input_format,
-        max_tokens=args.max_tokens,
-        ideal_max_tokens_ratio=args.ideal_max_tokens_ratio,
-        merge_below_ratio=args.merge_below_ratio,
-        block_options=block_options,
-        tokenizer=tokenizer,
-        splitter=args.splitter,
-        heading_sensitive=args.heading_sensitive,
-        max_heading_level=args.max_heading_level,
-    ), None
 
 
 def _write_batch_file(

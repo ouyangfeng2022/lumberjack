@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from lumberjack._internal.pipeline import split_source
+from lumberjack import Document
+from lumberjack._internal.pipeline import PipelineOptions, execute_pipeline
 from lumberjack.parser import (
     AutoParser,
     DelimitedTextParser,
@@ -141,11 +142,9 @@ def test_log_and_auto_parser_create_record_topology() -> None:
 
 
 def test_record_pipeline_requires_the_explicit_record_splitter() -> None:
-    result = split_source(
-        "name\nAda\nGrace",
-        format="csv",
-        splitter="record",
-        max_tokens=100,
+    result, _ = execute_pipeline(
+        Document("name\nAda\nGrace", format="csv"),
+        PipelineOptions(splitter="record", max_tokens=100),
     )
 
     assert result.chunks[0].chunk_type == "record"
@@ -154,4 +153,6 @@ def test_record_pipeline_requires_the_explicit_record_splitter() -> None:
         3,
     ]
     with pytest.raises(ValueError, match="supports only hierarchical topology"):
-        split_source("name\nAda", format="csv", splitter="section")
+        execute_pipeline(
+            Document("name\nAda", format="csv"), PipelineOptions(splitter="section")
+        )

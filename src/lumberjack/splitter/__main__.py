@@ -18,9 +18,15 @@ import sys
 from pathlib import Path
 from typing import cast
 
+from .._internal.cli import add_budget_arguments, options_from_args
 from .._internal.formats import SUPPORTED_FORMATS
-from .._internal.pipeline import BUILTIN_SPLITTER_NAMES, split_source
-from ..models import InputFormat
+from .._internal.pipeline import (
+    BUILTIN_SPLITTER_NAMES,
+    BUILTIN_TOKENIZER_NAMES,
+    DEFAULT_OPTIONS,
+    execute_pipeline,
+)
+from ..models import Document, InputFormat
 from ..serialization import split_result_to_dict
 
 
@@ -42,7 +48,7 @@ def build_parser() -> argparse.ArgumentParser:
     split_options.add_argument(
         "--splitter",
         choices=BUILTIN_SPLITTER_NAMES,
-        default="section",
+        default=DEFAULT_OPTIONS.splitter,
         metavar="NAME",
         help=(
             "Splitter implementation. 'sibling'/'subtree'/'section' default "
@@ -52,41 +58,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     split_options.add_argument(
         "--tokenizer",
-        choices=("approx", "tiktoken", "transformers"),
-        default="approx",
+        choices=BUILTIN_TOKENIZER_NAMES,
+        default=DEFAULT_OPTIONS.tokenizer,
         metavar="ENGINE",
         help="Tokenizer engine used to encode and count text (default: approx)",
     )
-    split_options.add_argument(
-        "--max-tokens", type=int, default=1200, help="Maximum tokens per chunk"
-    )
-    split_options.add_argument(
-        "--ideal-max-tokens-ratio",
-        type=float,
-        default=0.8,
-        help="Preferred split budget as a ratio of --max-tokens",
-    )
-    split_options.add_argument(
-        "--merge-below-ratio",
-        type=float,
-        default=0.125,
-        help="Tail-fragment merge threshold as a fraction of --max-tokens "
-        "in [0.0, 1.0); 0 disables merging (default: 0.125)",
-    )
-    split_options.add_argument(
-        "--heading-sensitive",
-        action=argparse.BooleanOptionalAction,
-        default=True,
-        help="Include the chunk's external heading-path tokens in split budgets "
-        "(default: enabled). Headings are always returned as metadata.",
-    )
-    split_options.add_argument(
-        "--max-heading-level",
-        type=int,
-        default=None,
-        help="Maximum heading level to keep as chunk section context. "
-        "Deeper headings are rendered as body text.",
-    )
+    add_budget_arguments(split_options)
     return parser
 
 
@@ -103,16 +80,8 @@ def main() -> None:
     """Entry point: split one document and print the chunk result."""
     args = build_parser().parse_args()
     source = _read_source(args.input)
-    result = split_source(
-        source,
-        format=cast(InputFormat, args.format),
-        tokenizer=args.tokenizer,
-        splitter=args.splitter,
-        max_tokens=args.max_tokens,
-        ideal_max_tokens_ratio=args.ideal_max_tokens_ratio,
-        merge_below_ratio=args.merge_below_ratio,
-        heading_sensitive=args.heading_sensitive,
-        max_heading_level=args.max_heading_level,
+    result, _ = execute_pipeline(
+        Document(source, format=cast(InputFormat, args.format)), options_from_args(args)
     )
     print(json.dumps(split_result_to_dict(result), ensure_ascii=False, indent=2))
 
