@@ -24,7 +24,7 @@ def _local_name(tag: str) -> str:
 class EpubParser:
     """Read EPUB XHTML chapters in spine order with entry provenance."""
 
-    block_kinds = HTMLParser().block_kinds
+    block_kinds = HTMLParser.default_block_kinds
 
     def parse(
         self,

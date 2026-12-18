@@ -3,14 +3,18 @@ from __future__ import annotations
 import re
 import threading
 from collections.abc import Callable
-from typing import Any, Literal, TypeVar, cast
+from typing import Any, Literal, TypeVar
 
 import anyio
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel
 from pydantic import Field as PydanticField
 
-from lumberjack._internal.formats import detect_format_from_filename
+from lumberjack._internal.formats import (
+    BINARY_FORMATS,
+    TextFormat,
+    detect_format_from_filename,
+)
 from lumberjack._internal.options import (
     parse_block_config_json,
     parse_block_config_mapping,
@@ -49,38 +53,7 @@ _PATH_LIKE = re.compile(r"(?:/[A-Za-z0-9_.\-]+){2,}|[A-Za-z]:\\[^\s\"']+")
 
 class TextSplitRequest(BaseModel):
     text: str
-    input_format: Literal[
-        "markdown",
-        "html",
-        "text",
-        "log",
-        "csv",
-        "tsv",
-        "json",
-        "jsonl",
-        "xml",
-        "yaml",
-        "toml",
-        "sql",
-        "python",
-        "javascript",
-        "typescript",
-        "tsx",
-        "bash",
-        "c",
-        "cpp",
-        "csharp",
-        "go",
-        "java",
-        "kotlin",
-        "lua",
-        "php",
-        "ruby",
-        "rust",
-        "swift",
-        "zig",
-        "notebook",
-    ] = "markdown"
+    input_format: TextFormat = "markdown"
     max_tokens: int = PydanticField(1200, gt=0)
     ideal_max_tokens_ratio: float = PydanticField(0.8, gt=0, le=1)
     merge_below_ratio: float = PydanticField(0.125, ge=0, lt=1)
@@ -300,50 +273,7 @@ async def split_text(payload: TextSplitRequest, request: Request) -> SplitRespon
 async def split_file(
     request: Request,
     file: UploadFile = File(...),  # noqa: B008
-    input_format: Literal[
-        "auto",
-        "markdown",
-        "html",
-        "docx",
-        "pdf",
-        "epub",
-        "pptx",
-        "ppt",
-        "odp",
-        "eml",
-        "msg",
-        "mbox",
-        "text",
-        "log",
-        "csv",
-        "tsv",
-        "json",
-        "jsonl",
-        "xml",
-        "yaml",
-        "xlsx",
-        "toml",
-        "sqlite",
-        "sql",
-        "python",
-        "javascript",
-        "typescript",
-        "tsx",
-        "bash",
-        "c",
-        "cpp",
-        "csharp",
-        "go",
-        "java",
-        "kotlin",
-        "lua",
-        "php",
-        "ruby",
-        "rust",
-        "swift",
-        "zig",
-        "notebook",
-    ] = Form("auto"),
+    input_format: InputFormat = Form("auto"),  # noqa: B008
     max_tokens: int = Form(1200, gt=0),
     ideal_max_tokens_ratio: float = Form(0.8, gt=0, le=1),
     merge_below_ratio: float = Form(0.125, ge=0, lt=1),
@@ -381,19 +311,7 @@ async def split_file(
 
     def work() -> SplitOutcome:
         try:
-            if fmt in {
-                "docx",
-                "pdf",
-                "epub",
-                "pptx",
-                "ppt",
-                "odp",
-                "eml",
-                "msg",
-                "mbox",
-                "sqlite",
-                "xlsx",
-            }:
+            if fmt in BINARY_FORMATS:
                 content = raw
             else:
                 content = raw.decode("utf-8-sig")
@@ -402,7 +320,7 @@ async def split_file(
             if trace_stages:
                 trace = trace_source(
                     content,
-                    format=cast(InputFormat, fmt),
+                    format=fmt,
                     document_title=file.filename,
                     source_path=file.filename,
                     max_tokens=max_tokens,
@@ -425,7 +343,7 @@ async def split_file(
             else:
                 result = split_source(
                     content,
-                    format=cast(InputFormat, fmt),
+                    format=fmt,
                     document_title=file.filename,
                     source_path=file.filename,
                     max_tokens=max_tokens,

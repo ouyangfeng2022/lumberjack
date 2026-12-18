@@ -13,7 +13,7 @@ from ..markdown import MarkdownParser
 class PdfParser:
     """Convert a text-layer PDF to Markdown without OCR or remote services."""
 
-    block_kinds: ClassVar[frozenset[str]] = MarkdownParser().block_kinds
+    block_kinds: ClassVar[frozenset[str]] = MarkdownParser.default_block_kinds
 
     def parse(
         self,

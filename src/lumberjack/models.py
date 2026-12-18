@@ -8,54 +8,11 @@ from typing import Any, Literal, TypeAlias, cast
 
 from lumberjack.block import BlockKind
 
+from ._internal.formats import InputFormat as InputFormat
 from ._internal.rendering import join_rendered_blocks
 
 HeadingKey: TypeAlias = tuple[int, str]
 HeadingPath: TypeAlias = tuple[HeadingKey, ...]
-InputFormat: TypeAlias = Literal[
-    "auto",
-    "markdown",
-    "html",
-    "docx",
-    "pdf",
-    "epub",
-    "pptx",
-    "ppt",
-    "odp",
-    "eml",
-    "msg",
-    "mbox",
-    "text",
-    "log",
-    "csv",
-    "tsv",
-    "json",
-    "jsonl",
-    "xml",
-    "yaml",
-    "xlsx",
-    "toml",
-    "sqlite",
-    "sql",
-    "python",
-    "javascript",
-    "typescript",
-    "tsx",
-    "bash",
-    "c",
-    "cpp",
-    "csharp",
-    "go",
-    "java",
-    "kotlin",
-    "lua",
-    "php",
-    "ruby",
-    "rust",
-    "swift",
-    "zig",
-    "notebook",
-]
 DocumentTopology: TypeAlias = Literal["hierarchical", "records"]
 BoundingBox: TypeAlias = tuple[float, float, float, float]
 

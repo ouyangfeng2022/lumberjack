@@ -7,7 +7,11 @@ import sys
 from pathlib import Path
 from typing import cast
 
-from ._internal.formats import SUPPORTED_FORMATS, detect_format, has_known_suffix
+from ._internal.formats import (
+    SUPPORTED_FORMATS,
+    detect_format_from_filename,
+    has_known_suffix,
+)
 from ._internal.options import parse_block_config_mapping
 from ._internal.pipeline import (
     BUILTIN_SPLITTER_NAMES,
@@ -295,11 +299,6 @@ def _is_glob(value: str) -> bool:
     return glob.has_magic(value)
 
 
-def _format_from_suffix(path: Path) -> str | None:
-    """Known-suffix gate for directory batches (None means "skip")."""
-    return path.name if has_known_suffix(path.name) else None
-
-
 def _expand_inputs(value: str, *, recursive: bool) -> tuple[list[Path], Path | None]:
     """Expand one input argument into file paths plus an output-mirroring root.
 
@@ -319,7 +318,7 @@ def _expand_inputs(value: str, *, recursive: bool) -> tuple[list[Path], Path | N
             # tree is not silently chunked as Markdown.
             if item.is_file()
             and not item.name.startswith(".")
-            and _format_from_suffix(item) is not None
+            and has_known_suffix(item.name)
         ]
         return sorted(candidates), path
     if _is_glob(value):
@@ -342,11 +341,15 @@ def _split_one(
     block_options: list[BlockOption],
     tokenizer: TokenizerProtocol,
 ) -> tuple[SplitResult, dict[str, object] | None]:
-    input_format = detect_format(input_path, args.input_format)
+    input_format: InputFormat = (
+        detect_format_from_filename(input_path.name)
+        if args.input_format == "auto"
+        else args.input_format
+    )
     if args.trace_stage:
         trace = trace_source(
             input_path,
-            format=cast(InputFormat, input_format),
+            format=input_format,
             max_tokens=args.max_tokens,
             ideal_max_tokens_ratio=args.ideal_max_tokens_ratio,
             merge_below_ratio=args.merge_below_ratio,
@@ -365,7 +368,7 @@ def _split_one(
         )
     return split_source(
         input_path,
-        format=cast(InputFormat, input_format),
+        format=input_format,
         max_tokens=args.max_tokens,
         ideal_max_tokens_ratio=args.ideal_max_tokens_ratio,
         merge_below_ratio=args.merge_below_ratio,

@@ -4,27 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from importlib import import_module
-from typing import Any, Literal, TypeAlias
+from typing import Any
 
-CodeLanguage: TypeAlias = Literal[
-    "python",
-    "javascript",
-    "typescript",
-    "tsx",
-    "bash",
-    "c",
-    "cpp",
-    "csharp",
-    "go",
-    "java",
-    "kotlin",
-    "lua",
-    "php",
-    "ruby",
-    "rust",
-    "swift",
-    "zig",
-]
+from ..._internal.formats import CodeLanguage
 
 
 @dataclass(frozen=True)
