@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from lumberjack import Document, Lumberjack
-from lumberjack._internal.pipeline import build_pipeline
+from lumberjack._internal.pipeline import PipelineOptions, build_pipeline
 from lumberjack.finalizer import ChunkFinalizer
 from lumberjack.models import ChunkDraft, DocTree, Entry, SectionNode
 from lumberjack.normalizer import TextNormalizer
@@ -35,7 +35,8 @@ def test_pipeline_clears_tokenizer_cache_per_document() -> None:
 
     tokenizer = CacheSpyTokenizer()
     pipeline = build_pipeline(
-        tokenizer=tokenizer, splitter="incremental-section", max_tokens=50
+        PipelineOptions(splitter="incremental-section", max_tokens=50),
+        tokenizer=tokenizer,
     )
 
     pipeline.run(Document("# One\n\nbody one", format="markdown"))
@@ -127,3 +128,28 @@ def test_lumberjack_rejects_a_splitter_using_a_different_tokenizer() -> None:
 
     with pytest.raises(ValueError, match="must share the same tokenizer"):
         Lumberjack(tokenizer=ApproxByteTokenizer(), splitter=splitter)
+
+
+def test_run_and_trace_preserve_extraction_order_and_input_identity() -> None:
+    calls: list[str] = []
+    original = Document("text", format="text", source_path="guide.txt")
+
+    class Parser:
+        block_kinds = frozenset({"paragraph"})
+
+        def extract(self, document: Document) -> None:
+            assert document is original
+            calls.append("extract")
+
+        def parse(self, document: Document) -> DocTree:
+            assert document is original
+            calls.append("parse")
+            return MarkdownParser().parse(document)
+
+    jack = Lumberjack(parser=Parser())
+    result = jack.saw(original, format="html")
+    trace = jack.trace(original, document_title="ignored")
+    assert calls == ["extract", "parse", "extract", "parse"]
+    assert trace.input is original
+    assert result.chunks == list(trace.chunks)
+    assert result.document == trace.document

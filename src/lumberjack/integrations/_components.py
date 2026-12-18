@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import Any, cast
 
 from lumberjack._internal.options import block_config_from_mapping
-from lumberjack._internal.pipeline import Pipeline, build_pipeline
+from lumberjack._internal.pipeline import Pipeline, PipelineOptions, build_pipeline
 from lumberjack.block import BlockOption
 from lumberjack.models import Chunk, InputFormat, render_heading_path
 
@@ -50,34 +50,15 @@ def block_options_from_values(
     return tuple(result)
 
 
-@dataclass(slots=True, frozen=True)
-class PipelineSettings:
-    """Keyword surface shared by every framework pipeline component."""
+@dataclass(slots=True, frozen=True, kw_only=True)
+class PipelineSettings(PipelineOptions):
+    """Framework-specific budget default and input format for serialization."""
 
     max_tokens: int = 1024
-    splitter: str = "section"
-    tokenizer: str = "approx"
-    ideal_max_tokens_ratio: float = 0.8
-    merge_below_ratio: float = 0.125
-    skip_empty_sections: bool = True
-    heading_sensitive: bool = True
-    max_heading_level: int | None = None
     input_format: InputFormat = "auto"
-    block_options: tuple[BlockOption, ...] | None = None
 
     def build(self) -> Pipeline:
-        """Assemble the Lumberjack pipeline for these settings."""
-        return build_pipeline(
-            tokenizer=self.tokenizer,
-            splitter=self.splitter,
-            max_tokens=self.max_tokens,
-            ideal_max_tokens_ratio=self.ideal_max_tokens_ratio,
-            merge_below_ratio=self.merge_below_ratio,
-            skip_empty_sections=self.skip_empty_sections,
-            heading_sensitive=self.heading_sensitive,
-            max_heading_level=self.max_heading_level,
-            block_options=self.block_options,
-        )
+        return build_pipeline(self)
 
     def to_dict(self) -> dict[str, Any]:
         """Return JSON-safe settings for component serialization."""

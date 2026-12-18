@@ -6,7 +6,11 @@ from typing import cast
 
 from benchmarks.contract import BenchmarkChunk, BenchmarkConfig
 from benchmarks.metrics.performance import CountingTokenizer
-from lumberjack._internal.pipeline import TokenizerRegistry, build_pipeline
+from lumberjack._internal.pipeline import (
+    PipelineOptions,
+    TokenizerRegistry,
+    build_pipeline,
+)
 from lumberjack.models import (
     Document,
     InputFormat,
@@ -27,9 +31,8 @@ class LumberjackAdapter:
     ) -> list[BenchmarkChunk]:
         tokenizer = CountingTokenizer(TokenizerRegistry().create(config.tokenizer))
         pipeline = build_pipeline(
+            PipelineOptions(splitter=config.splitter, max_tokens=config.max_tokens),
             tokenizer=tokenizer,
-            splitter=config.splitter,
-            max_tokens=config.max_tokens,
         )
         result = pipeline.run(Document(source=source, format=cast(InputFormat, format)))
         self.last_count_calls = tokenizer.count_calls

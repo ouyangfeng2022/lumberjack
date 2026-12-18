@@ -1,5 +1,15 @@
+from unittest.mock import patch
+
+import pytest
+
+from lumberjack import Document
 from lumberjack._internal.block_splitter import BlockSplitter
-from lumberjack._internal.pipeline import TokenizerRegistry, split_source
+from lumberjack._internal.pipeline import (
+    PipelineOptions,
+    TokenizerRegistry,
+    execute_pipeline,
+    split_source,
+)
 from lumberjack.tokenizer import TiktokenTokenizer
 from tests.helpers import CharacterTokenizer
 
@@ -105,3 +115,27 @@ def test_hard_split_stops_before_single_character_precision() -> None:
     assert "".join(piece for piece, _ in pieces) == "x" * 300
     assert all(tokens <= 100 for _, tokens in pieces)
     assert max(len(piece) for piece, _ in pieces) == 96
+
+
+def test_plain_execution_skips_trace_materialization() -> None:
+    with patch("lumberjack._internal.pipeline.PipelineTrace") as trace_model:
+        result, trace = execute_pipeline(
+            Document("# Header\n\nBody"), PipelineOptions()
+        )
+    assert result.chunks[0].body == "Body"
+    assert trace is None
+    trace_model.assert_not_called()
+
+
+def test_selective_trace_preserves_result_and_enforces_limit() -> None:
+    options = PipelineOptions(splitter="record", max_tokens=30)
+    document = Document("name\nAda\nGrace", format="csv")
+    plain, _ = execute_pipeline(document, options)
+    result, trace = execute_pipeline(
+        document, options, trace_stages=["input", "diagnostics", "input"]
+    )
+    assert result == plain
+    assert trace is not None
+    assert list(trace) == ["input", "diagnostics"]
+    with pytest.raises(ValueError, match="exceed the 1-byte"):
+        execute_pipeline(document, options, trace_stages=["input"], trace_max_bytes=1)
