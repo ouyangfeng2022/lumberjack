@@ -46,6 +46,9 @@ jobs:
         if: matrix.python-version == '3.11'
         run: sudo apt-get update && sudo apt-get install -y libreoffice-impress
 
+      - name: Check Web UI input formats
+        run: uv run python script/generate_formats.py --check
+
       - name: Type check
         run: uv run ty check .
 

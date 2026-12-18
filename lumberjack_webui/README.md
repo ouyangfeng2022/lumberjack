@@ -37,6 +37,19 @@ uv sync --extra web
 uv run lumberjack-serve --reload
 ```
 
+## 同步输入格式
+
+Web UI 从仓库中的 `src/lib/formats.generated.ts` 读取格式表，单独使用 Bun 构建时无需安装 Python。
+要修改格式、扩展名或二进制分类，请编辑仓库根目录下的 `src/lumberjack/_internal/formats.py`。
+`FORMAT_EXTENSIONS` 的顺序决定格式菜单顺序，每种格式的首个扩展名用于导出示例的默认文件名。
+
+在仓库根目录运行以下命令，并将生成文件与 Python 变更一同提交。CI 使用 `--check` 校验两端是否同步。
+
+```bash
+uv run python script/generate_formats.py
+uv run python script/generate_formats.py --check
+```
+
 ## Markdown Parser 自定义插件
 
 Web UI 通过 HTTP 调用后端 `/lumber/api/split/*` 接口，浏览器端不能运行时注册

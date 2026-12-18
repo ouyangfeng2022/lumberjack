@@ -21,7 +21,7 @@ Contributions of all sizes are welcome — bug reports, bug fixes, new features,
 
 - Python 3.10 or newer
 - [uv](https://docs.astral.sh/uv/) (the project's package manager)
-- [Node.js](https://nodejs.org/) 20+ (only if you work on the web UI)
+- [Bun](https://bun.sh/) 1.x for the web UI
 
 ### Setup
 
@@ -113,6 +113,18 @@ When adding a split option, define its default in `_internal/pipeline.py`,
 pass it to the applicable components in `build_pipeline()`, and wire each
 supported entry point. The framework adapters retain their 1024-token default.
 Use `tests/contracts/` to check defaults, trace output, and CLI/Web parity.
+
+### Adding an input format
+
+Define the format name and extensions in `src/lumberjack/_internal/formats.py`
+and register a factory in `src/lumberjack/parser/auto.py`. Include UTF-8 formats in
+`TextFormat`. The other members of `DetectedFormat` receive raw bytes. The first
+extension in each tuple supplies the default filename for Web UI exports.
+Preserve the existing order of the menus and the API enums.
+
+Run `uv run python script/generate_formats.py` and commit the generated
+TypeScript file alongside the format change. CI uses the same command with
+`--check`. The standalone Bun build reads the checked-in table directly.
 
 ## Testing
 

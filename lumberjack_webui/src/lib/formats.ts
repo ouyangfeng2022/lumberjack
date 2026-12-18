@@ -1,62 +1,9 @@
-export const FORMAT_EXTENSIONS = {
-  markdown: "md markdown",
-  html: "html htm",
-  text: "txt text",
-  log: "log",
-  csv: "csv",
-  tsv: "tsv",
-  json: "json",
-  jsonl: "jsonl ndjson",
-  xml: "xml",
-  yaml: "yaml yml",
-  toml: "toml",
-  sql: "sql",
-  python: "py",
-  javascript: "js mjs cjs",
-  typescript: "ts",
-  tsx: "tsx",
-  bash: "sh bash",
-  c: "c h",
-  cpp: "cpp cc cxx hpp",
-  csharp: "cs",
-  go: "go",
-  java: "java",
-  kotlin: "kt kts",
-  lua: "lua",
-  php: "php",
-  ruby: "rb",
-  rust: "rs",
-  swift: "swift",
-  zig: "zig",
-  notebook: "ipynb",
-  docx: "docx",
-  pdf: "pdf",
-  epub: "epub",
-  pptx: "pptx",
-  ppt: "ppt",
-  odp: "odp",
-  eml: "eml",
-  msg: "msg",
-  mbox: "mbox",
-  xlsx: "xlsx",
-  sqlite: "sqlite sqlite3 db",
-} as const;
+import { BINARY_FORMAT_NAMES, FORMAT_EXTENSIONS } from "./formats.generated";
 
+export { FORMAT_EXTENSIONS };
 export type InputFormat = keyof typeof FORMAT_EXTENSIONS;
 export type FileFormat = InputFormat | "auto";
-const BINARY_FORMATS = new Set<InputFormat>([
-  "docx",
-  "pdf",
-  "epub",
-  "pptx",
-  "ppt",
-  "odp",
-  "eml",
-  "msg",
-  "mbox",
-  "xlsx",
-  "sqlite",
-]);
+const BINARY_FORMATS = new Set<InputFormat>(BINARY_FORMAT_NAMES);
 export const FORMATS = Object.keys(FORMAT_EXTENSIONS) as InputFormat[];
 export const TEXT_FORMATS = FORMATS.filter(
   (format) => !BINARY_FORMATS.has(format),

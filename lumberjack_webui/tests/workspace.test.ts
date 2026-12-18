@@ -16,9 +16,11 @@ import {
 } from "../src/lib/exportConfig";
 import {
   ACCEPTED_FILES,
+  FORMAT_EXTENSIONS,
   FORMATS,
   TEXT_FORMATS,
   detectFormat,
+  inputFilename,
   resolvedFormat,
   type DocumentInput,
 } from "../src/lib/formats";
@@ -92,6 +94,23 @@ describe("workspace data", () => {
     expect(
       validateOptions({ ...DEFAULT_OPTIONS, ideal_max_tokens_ratio: 0 }),
     ).toBe(false);
+  });
+  test("all upload suffixes resolve to their registered formats", () => {
+    const accepted = ACCEPTED_FILES.split(",");
+    for (const format of FORMATS) {
+      for (const suffix of FORMAT_EXTENSIONS[format].split(" ")) {
+        expect(accepted).toContain("." + suffix);
+        expect(detectFormat("input." + suffix.toUpperCase())).toBe(format);
+      }
+    }
+  });
+  test("format menus and exported file names preserve registry order", () => {
+    expect(FORMATS.slice(0, 3)).toEqual(["markdown", "html", "text"]);
+    expect(FORMATS.slice(0, TEXT_FORMATS.length)).toEqual(TEXT_FORMATS);
+    expect(FORMATS[TEXT_FORMATS.length]).toBe("docx");
+    expect(inputFilename({ text: "", file: null, format: "cpp" })).toBe(
+      "document.cpp",
+    );
   });
   test("format detection mirrors backend suffixes and binary classification", () => {
     expect(detectFormat("REPORT.PDF")).toBe("pdf");

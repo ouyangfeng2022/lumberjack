@@ -36,12 +36,10 @@ describe.skipIf(!process.env.LUMBERJACK_E2E_LIVE)(
         { text, file: null, format: "markdown" },
         { text, file: new File([text], filename), format: "markdown" },
       ];
+      const origin = process.env.LUMBERJACK_E2E_URL ?? "http://127.0.0.1:8000";
       const originalFetch = globalThis.fetch;
       globalThis.fetch = ((url, init) =>
-        originalFetch(
-          new URL(String(url), "http://127.0.0.1:8000"),
-          init,
-        )) as typeof fetch;
+        originalFetch(new URL(String(url), origin), init)) as typeof fetch;
       const env = {
         ...process.env,
         PATH: join(root, ".venv/bin") + ":" + process.env.PATH,
@@ -60,7 +58,7 @@ describe.skipIf(!process.env.LUMBERJACK_E2E_LIVE)(
           );
           for (const command of [
             buildCliSnippet(options, input),
-            buildCurlSnippet(options, input, "http://127.0.0.1:8000"),
+            buildCurlSnippet(options, input, origin),
           ]) {
             const output = spawnSync("bash", ["-c", command], {
               cwd: directory,
